@@ -1,0 +1,6 @@
+{
+  "name": "Meridian CRUD Management",
+  "description": "A modern, responsive CRUD Management Dashboard built with pure HTML5, CSS3, and Vanilla JavaScript with LocalStorage persistence.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
