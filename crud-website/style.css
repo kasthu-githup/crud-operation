@@ -228,6 +228,10 @@ select {
   font-weight: 500;
 }
 
+.storage-value.is-error {
+  color: #fca5a5;
+}
+
 /* Main Column & Topbar
    ========================================================================== */
 .main-column {

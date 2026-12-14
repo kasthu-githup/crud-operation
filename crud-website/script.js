@@ -1,45 +1,41 @@
 /**
- * Meridian CRUD Management — Vanilla JavaScript + Firebase Cloud Firestore
- * Connects HTML5/CSS3 CRUD dashboard to Firebase project crud-management-a36b9
- * using the Firebase v13.5.0 Modular CDN SDK, with resilient long-polling and
- * optional LocalStorage fallback if Cloud Firestore is unreachable or not enabled yet.
+ * Meridian CRUD Management — Vanilla JavaScript + Firebase Realtime Database
+ * Connects HTML5/CSS3 CRUD dashboard to Firebase project crud-operations-61a3e
+ * using the Firebase v13.5.0 Modular CDN SDK, with resilient timeout guards
+ * and optional LocalStorage fallback if Realtime Database is unreachable.
  */
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js";
 import {
-  initializeFirestore,
-  collection,
-  doc,
-  setDoc,
-  updateDoc,
-  deleteDoc,
-  getDocFromServer,
-  query,
-  orderBy,
-  limit,
-  onSnapshot,
-  writeBatch,
+  getDatabase,
+  ref,
+  set,
+  update,
+  remove,
+  get,
+  onValue,
   serverTimestamp,
-} from "https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js";
+} from "https://www.gstatic.com/firebasejs/13.5.0/firebase-database.js";
 
 /* --------------------------------------------------------------------------
-   Firebase Initialization (Long-polling enabled for iframe/proxy reliability)
+   Firebase Initialization (Realtime Database)
    -------------------------------------------------------------------------- */
 const firebaseConfig = {
-  apiKey: "AIzaSyBmJPYv9TuQO0-UVYl9tK-YKCF9WRLF-HY",
-  authDomain: "crud-2faa9.firebaseapp.com",
-  projectId: "crud-2faa9",
-  storageBucket: "crud-2faa9.firebasestorage.app",
-  messagingSenderId: "796395776899",
-  appId: "1:796395776899:web:f798125fffb795c98f64b6",
+  apiKey: "AIzaSyBZQFHjWzpUpM7o4plNeD__7EaHOneX8KE",
+  authDomain: "crud-operations-61a3e.firebaseapp.com",
+  databaseURL:
+    "https://crud-operations-61a3e-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "crud-operations-61a3e",
+  storageBucket: "crud-operations-61a3e.firebasestorage.app",
+  messagingSenderId: "996900625516",
+  appId: "1:996900625516:web:f98c51b88d40d952bf8c49",
+  measurementId: "G-N8XZEZ934F",
 };
 
 const app = initializeApp(firebaseConfig);
-const db = initializeFirestore(app, {
-  experimentalForceLongPolling: true,
-});
+const db = getDatabase(app);
 
-const RECORDS_COLLECTION = "records";
+const RECORDS_PATH = "records";
 const LOCAL_STORAGE_KEY = "meridian_crud_records_v1";
 const LOCAL_SEQ_KEY = "meridian_crud_next_seq_v1";
 
@@ -52,14 +48,14 @@ const OperationType = Object.freeze({
   WRITE: "write",
 });
 
-function logFirestoreDiagnostic(error, operationType, path) {
+function logDatabaseDiagnostic(error, operationType, path) {
   const errInfo = {
     error: error instanceof Error ? error.message : String(error),
     code: error && error.code ? error.code : undefined,
     operationType,
     path,
   };
-  console.warn("Firestore Diagnostic:", JSON.stringify(errInfo));
+  console.warn("Realtime DB Diagnostic:", JSON.stringify(errInfo));
   return errInfo;
 }
 
@@ -73,11 +69,11 @@ const state = {
   pendingDeleteId: null,
   searchQuery: "",
   departmentFilter: "All",
-  storageMode: "firestore", // "firestore" | "local"
+  storageMode: "database", // "database" | "local"
   isLoading: true,
   isSaving: false,
-  firestoreError: null,
-  unsubscribeSnapshot: null,
+  dbError: null,
+  unsubscribeValue: null,
   connectionTimer: null,
 };
 
@@ -206,27 +202,27 @@ function computeNextSequence(records, minSeq = 1001) {
   return Math.max(minSeq, highest + 1);
 }
 
-function getFriendlyFirestoreMessage(error) {
-  const code = error && error.code ? String(error.code) : "";
+function getFriendlyDatabaseMessage(error) {
+  const code = error && error.code ? String(error.code).toLowerCase() : "";
   const message = error && error.message ? String(error.message) : "";
+  const lowerMsg = message.toLowerCase();
 
   if (
-    code === "permission-denied" ||
-    message.includes("insufficient permissions")
+    code.includes("permission_denied") ||
+    code.includes("permission-denied") ||
+    lowerMsg.includes("permission_denied") ||
+    lowerMsg.includes("permission denied")
   ) {
-    return "Firestore permission denied. Update your Firestore Security Rules in Firebase Console to allow read/write on the 'records' collection.";
+    return "Realtime Database permission denied. Update your Firebase Realtime Database Rules in Firebase Console to allow read/write.";
   }
   if (
-    code === "unavailable" ||
-    message.includes("offline") ||
-    message.includes("network")
+    lowerMsg.includes("network") ||
+    lowerMsg.includes("offline") ||
+    lowerMsg.includes("disconnected")
   ) {
-    return "Cloud Firestore is unreachable or not yet created in project crud-2faa9. Verify Firestore Database is enabled in Firebase Console, or switch to Local Storage.";
+    return "Firebase Realtime Database is unreachable. Check your internet connection and Firebase Console (crud-operations-61a3e), or switch to Local Storage.";
   }
-  if (code === "not-found" || message.includes("NOT_FOUND")) {
-    return "Cloud Firestore database is not created yet for project crud-2faa9. Create a Firestore database in Firebase Console, or use Local Storage.";
-  }
-  return message || "Unable to connect to Cloud Firestore.";
+  return message || "Unable to connect to Firebase Realtime Database.";
 }
 
 /* --------------------------------------------------------------------------
@@ -264,9 +260,9 @@ function saveLocalRecords() {
 }
 
 function switchToLocalMode() {
-  if (state.unsubscribeSnapshot) {
-    state.unsubscribeSnapshot();
-    state.unsubscribeSnapshot = null;
+  if (state.unsubscribeValue) {
+    state.unsubscribeValue();
+    state.unsubscribeValue = null;
   }
   if (state.connectionTimer) {
     clearTimeout(state.connectionTimer);
@@ -275,7 +271,7 @@ function switchToLocalMode() {
 
   state.storageMode = "local";
   state.isLoading = false;
-  state.firestoreError = null;
+  state.dbError = null;
   loadLocalRecords();
   setCreateMode(false);
   renderAll();
@@ -631,68 +627,76 @@ function startEditRecord(recordId) {
 }
 
 /* --------------------------------------------------------------------------
-   Firestore Connection & Live Subscription
+   Realtime Database Connection & Live Subscription
    -------------------------------------------------------------------------- */
-async function connectToFirestore() {
-  state.storageMode = "firestore";
+function normalizeSnapshotRecords(rawObject) {
+  if (!rawObject || typeof rawObject !== "object") {
+    return [];
+  }
+
+  return Object.entries(rawObject)
+    .filter(([, item]) => item && typeof item === "object")
+    .map(([key, item]) => ({
+      id: item.id || key,
+      fullName: item.fullName || "",
+      email: item.email || "",
+      phone: item.phone || "",
+      department: item.department || "",
+      date: item.date || "",
+      createdAt: Number(item.createdAt) || 0,
+    }))
+    .sort((a, b) => {
+      if (b.createdAt !== a.createdAt) {
+        return b.createdAt - a.createdAt;
+      }
+      return extractSequenceNumber(b.id) - extractSequenceNumber(a.id);
+    });
+}
+
+async function connectToDatabase() {
+  state.storageMode = "database";
   state.isLoading = true;
-  state.firestoreError = null;
+  state.dbError = null;
   renderAll();
 
-  if (state.unsubscribeSnapshot) {
-    state.unsubscribeSnapshot();
-    state.unsubscribeSnapshot = null;
+  if (state.unsubscribeValue) {
+    state.unsubscribeValue();
+    state.unsubscribeValue = null;
   }
   if (state.connectionTimer) {
     clearTimeout(state.connectionTimer);
   }
 
-  // Guard against infinite loading if WebChannel/Firestore hangs in restricted networks
+  // Guard against infinite loading if socket connection stalls
   state.connectionTimer = setTimeout(() => {
-    if (state.isLoading && state.storageMode === "firestore") {
+    if (state.isLoading && state.storageMode === "database") {
       state.isLoading = false;
-      state.firestoreError =
-        "Cloud Firestore connection timed out. Ensure Firestore Database is created in Firebase Console (crud-2faa9), or use Local Storage.";
+      state.dbError =
+        "Realtime Database connection timed out. Verify your network and Firebase Rules for crud-operations-61a3e, or use Local Storage.";
       renderAll();
     }
-  }, 6500);
+  }, 7000);
 
-  // Test server reachability
+  const recordsRef = ref(db, RECORDS_PATH);
+
+  // Verify REST/server reachability immediately for quick error feedback
   try {
-    await getDocFromServer(doc(db, "test", "connection"));
+    await get(recordsRef);
   } catch (error) {
-    const code = error && error.code ? String(error.code) : "";
-    const msg = error && error.message ? String(error.message) : "";
-
-    // "permission-denied" confirms Firestore server IS online & reachable
-    if (code !== "permission-denied" && !msg.includes("insufficient permissions")) {
-      logFirestoreDiagnostic(error, OperationType.GET, "test/connection");
-      if (
-        msg.includes("the client is offline") ||
-        code === "unavailable" ||
-        code === "not-found"
-      ) {
-        if (state.connectionTimer) {
-          clearTimeout(state.connectionTimer);
-          state.connectionTimer = null;
-        }
-        state.isLoading = false;
-        state.firestoreError = getFriendlyFirestoreMessage(error);
-        renderAll();
-        return;
-      }
+    logDatabaseDiagnostic(error, OperationType.GET, RECORDS_PATH);
+    if (state.connectionTimer) {
+      clearTimeout(state.connectionTimer);
+      state.connectionTimer = null;
     }
+    state.isLoading = false;
+    state.dbError = getFriendlyDatabaseMessage(error);
+    renderAll();
+    return;
   }
 
-  // Subscribe to live Firestore collection updates
-  const recordsQuery = query(
-    collection(db, RECORDS_COLLECTION),
-    orderBy("createdAt", "desc"),
-    limit(200)
-  );
-
-  state.unsubscribeSnapshot = onSnapshot(
-    recordsQuery,
+  // Subscribe to live Realtime Database updates
+  state.unsubscribeValue = onValue(
+    recordsRef,
     (snapshot) => {
       if (state.connectionTimer) {
         clearTimeout(state.connectionTimer);
@@ -700,19 +704,11 @@ async function connectToFirestore() {
       }
 
       state.isLoading = false;
-      state.firestoreError = null;
+      state.dbError = null;
 
-      state.records = snapshot.docs.map((docSnap) => {
-        const data = docSnap.data();
-        return {
-          id: data.id || docSnap.id,
-          fullName: data.fullName || "",
-          email: data.email || "",
-          phone: data.phone || "",
-          department: data.department || "",
-          date: data.date || "",
-        };
-      });
+      state.records = snapshot.exists()
+        ? normalizeSnapshotRecords(snapshot.val())
+        : [];
 
       state.nextSequence = computeNextSequence(state.records);
       if (!state.editingId) {
@@ -728,28 +724,27 @@ async function connectToFirestore() {
       }
 
       state.isLoading = false;
-      const friendly = getFriendlyFirestoreMessage(error);
-      state.firestoreError = friendly;
-      logFirestoreDiagnostic(error, OperationType.LIST, RECORDS_COLLECTION);
+      const friendly = getFriendlyDatabaseMessage(error);
+      state.dbError = friendly;
+      logDatabaseDiagnostic(error, OperationType.LIST, RECORDS_PATH);
       renderAll();
-      showToast("error", "Firestore Error", friendly);
+      showToast("error", "Database Error", friendly);
     }
   );
 }
 
 /* --------------------------------------------------------------------------
-   CRUD Operations (Firestore + LocalStorage Mode Support)
+   CRUD Operations (Realtime Database + LocalStorage Fallback)
    -------------------------------------------------------------------------- */
-async function awaitFirestoreWrite(writePromise, operationType, path) {
+async function awaitDatabaseWrite(writePromise, operationType, path) {
   let timedOut = false;
 
-  // Attach late-failure listener so errors after timeout still surface cleanly
   const guardedPromise = writePromise.then(
     () => "synced",
     (error) => {
       if (timedOut) {
-        logFirestoreDiagnostic(error, operationType, path);
-        showToast("error", "Sync Failed", getFriendlyFirestoreMessage(error));
+        logDatabaseDiagnostic(error, operationType, path);
+        showToast("error", "Sync Failed", getFriendlyDatabaseMessage(error));
       }
       throw error;
     }
@@ -760,12 +755,11 @@ async function awaitFirestoreWrite(writePromise, operationType, path) {
     timerId = setTimeout(() => {
       timedOut = true;
       resolve("queued");
-    }, 2500);
+    }, 3500);
   });
 
   try {
-    const result = await Promise.race([guardedPromise, timeoutPromise]);
-    return result;
+    return await Promise.race([guardedPromise, timeoutPromise]);
   } finally {
     if (timerId) {
       clearTimeout(timerId);
@@ -785,7 +779,7 @@ async function createRecord(formData) {
       phone: formData.phone,
       department: formData.department,
       date: formData.date,
-      createdAt: nowISO,
+      createdAt: Date.now(),
       updatedAt: nowISO,
     };
     state.records.unshift(newRecord);
@@ -802,11 +796,11 @@ async function createRecord(formData) {
     return;
   }
 
-  const docRef = doc(db, RECORDS_COLLECTION, newId);
+  const recordRef = ref(db, `${RECORDS_PATH}/${newId}`);
   setSavingState(true);
   try {
-    const writeStatus = await awaitFirestoreWrite(
-      setDoc(docRef, {
+    const writeStatus = await awaitDatabaseWrite(
+      set(recordRef, {
         id: newId,
         fullName: formData.fullName,
         email: formData.email,
@@ -817,7 +811,7 @@ async function createRecord(formData) {
         updatedAt: serverTimestamp(),
       }),
       OperationType.CREATE,
-      `${RECORDS_COLLECTION}/${newId}`
+      `${RECORDS_PATH}/${newId}`
     );
 
     setCreateMode(false);
@@ -825,16 +819,16 @@ async function createRecord(formData) {
       "success",
       "Record Saved",
       writeStatus === "queued"
-        ? `${formData.fullName} (${newId}) saved and syncing with Cloud Firestore.`
-        : `${formData.fullName} (${newId}) was saved to Cloud Firestore.`
+        ? `${formData.fullName} (${newId}) saved and syncing with Realtime Database.`
+        : `${formData.fullName} (${newId}) was saved to Realtime Database.`
     );
   } catch (error) {
-    logFirestoreDiagnostic(
+    logDatabaseDiagnostic(
       error,
       OperationType.CREATE,
-      `${RECORDS_COLLECTION}/${newId}`
+      `${RECORDS_PATH}/${newId}`
     );
-    showToast("error", "Create Failed", getFriendlyFirestoreMessage(error));
+    showToast("error", "Create Failed", getFriendlyDatabaseMessage(error));
   } finally {
     setSavingState(false);
   }
@@ -874,11 +868,11 @@ async function updateRecord(formData) {
     return;
   }
 
-  const docRef = doc(db, RECORDS_COLLECTION, targetId);
+  const recordRef = ref(db, `${RECORDS_PATH}/${targetId}`);
   setSavingState(true);
   try {
-    const writeStatus = await awaitFirestoreWrite(
-      updateDoc(docRef, {
+    const writeStatus = await awaitDatabaseWrite(
+      update(recordRef, {
         fullName: formData.fullName,
         email: formData.email,
         phone: formData.phone,
@@ -887,7 +881,7 @@ async function updateRecord(formData) {
         updatedAt: serverTimestamp(),
       }),
       OperationType.UPDATE,
-      `${RECORDS_COLLECTION}/${targetId}`
+      `${RECORDS_PATH}/${targetId}`
     );
 
     setCreateMode(false);
@@ -899,12 +893,12 @@ async function updateRecord(formData) {
         : `Changes to ${formData.fullName} (${targetId}) were saved.`
     );
   } catch (error) {
-    logFirestoreDiagnostic(
+    logDatabaseDiagnostic(
       error,
       OperationType.UPDATE,
-      `${RECORDS_COLLECTION}/${targetId}`
+      `${RECORDS_PATH}/${targetId}`
     );
-    showToast("error", "Update Failed", getFriendlyFirestoreMessage(error));
+    showToast("error", "Update Failed", getFriendlyDatabaseMessage(error));
   } finally {
     setSavingState(false);
   }
@@ -930,13 +924,13 @@ async function deleteRecord(recordId) {
     return;
   }
 
-  const docRef = doc(db, RECORDS_COLLECTION, recordId);
+  const recordRef = ref(db, `${RECORDS_PATH}/${recordId}`);
   setSavingState(true);
   try {
-    await awaitFirestoreWrite(
-      deleteDoc(docRef),
+    await awaitDatabaseWrite(
+      remove(recordRef),
       OperationType.DELETE,
-      `${RECORDS_COLLECTION}/${recordId}`
+      `${RECORDS_PATH}/${recordId}`
     );
 
     if (state.editingId === recordId) {
@@ -949,12 +943,12 @@ async function deleteRecord(recordId) {
       `${target ? target.fullName : recordId} (${recordId}) was removed.`
     );
   } catch (error) {
-    logFirestoreDiagnostic(
+    logDatabaseDiagnostic(
       error,
       OperationType.DELETE,
-      `${RECORDS_COLLECTION}/${recordId}`
+      `${RECORDS_PATH}/${recordId}`
     );
-    showToast("error", "Delete Failed", getFriendlyFirestoreMessage(error));
+    showToast("error", "Delete Failed", getFriendlyDatabaseMessage(error));
   } finally {
     setSavingState(false);
   }
@@ -1001,8 +995,8 @@ async function loadSampleRecords() {
   ];
 
   if (state.storageMode === "local") {
-    const nowISO = new Date().toISOString();
-    const created = samples.map((item) => {
+    const nowMs = Date.now();
+    const created = samples.map((item, idx) => {
       const id = formatRecordId(state.nextSequence);
       state.nextSequence += 1;
       return {
@@ -1012,8 +1006,8 @@ async function loadSampleRecords() {
         phone: item.phone,
         department: item.department,
         date: item.date,
-        createdAt: nowISO,
-        updatedAt: nowISO,
+        createdAt: nowMs - idx,
+        updatedAt: new Date().toISOString(),
       };
     });
     state.records = created.concat(state.records);
@@ -1031,29 +1025,29 @@ async function loadSampleRecords() {
 
   setSavingState(true);
   try {
-    const batch = writeBatch(db);
+    const updates = {};
     let seq = computeNextSequence(state.records);
+    const baseTime = Date.now();
 
-    samples.forEach((item) => {
+    samples.forEach((item, idx) => {
       const id = formatRecordId(seq);
       seq += 1;
-      const ref = doc(db, RECORDS_COLLECTION, id);
-      batch.set(ref, {
+      updates[id] = {
         id,
         fullName: item.fullName,
         email: item.email,
         phone: item.phone,
         department: item.department,
         date: item.date,
-        createdAt: serverTimestamp(),
+        createdAt: baseTime + (samples.length - idx),
         updatedAt: serverTimestamp(),
-      });
+      };
     });
 
-    await awaitFirestoreWrite(
-      batch.commit(),
+    await awaitDatabaseWrite(
+      update(ref(db, RECORDS_PATH), updates),
       OperationType.WRITE,
-      RECORDS_COLLECTION
+      RECORDS_PATH
     );
     showToast(
       "info",
@@ -1061,11 +1055,11 @@ async function loadSampleRecords() {
       `${samples.length} sample directory records added.`
     );
   } catch (error) {
-    logFirestoreDiagnostic(error, OperationType.WRITE, RECORDS_COLLECTION);
+    logDatabaseDiagnostic(error, OperationType.WRITE, RECORDS_PATH);
     showToast(
       "error",
       "Sample Load Failed",
-      getFriendlyFirestoreMessage(error)
+      getFriendlyDatabaseMessage(error)
     );
   } finally {
     setSavingState(false);
@@ -1130,10 +1124,10 @@ function renderMetrics(filteredRecords) {
     dom.sidebarStorageCount.textContent =
       total === 1 ? "1 saved" : `${total} saved`;
   } else {
-    dom.sidebarStorageLabel.textContent = "Cloud Firestore";
+    dom.sidebarStorageLabel.textContent = "Realtime DB";
     if (state.isLoading) {
       dom.sidebarStorageCount.textContent = "Syncing...";
-    } else if (state.firestoreError) {
+    } else if (state.dbError) {
       dom.sidebarStorageCount.textContent = "Offline";
       dom.sidebarStorageCount.classList.add("is-error");
     } else {
@@ -1143,7 +1137,8 @@ function renderMetrics(filteredRecords) {
   }
 
   if (state.isLoading) {
-    dom.tableMetaText.textContent = "Loading records from Cloud Firestore...";
+    dom.tableMetaText.textContent =
+      "Loading records from Realtime Database...";
   } else if (total === 0) {
     dom.tableMetaText.textContent = "0 total records";
   } else if (filteredRecords.length === total) {
@@ -1175,9 +1170,9 @@ function renderTable() {
   if (state.isLoading) {
     dom.tableWrapper.hidden = true;
     dom.emptyState.hidden = false;
-    dom.emptyStateTitle.textContent = "Connecting to Cloud Firestore...";
+    dom.emptyStateTitle.textContent = "Connecting to Realtime Database...";
     dom.emptyStateDescription.textContent =
-      "Checking connection to Firebase project crud-2faa9.";
+      "Checking connection to Firebase project crud-operations-61a3e.";
     dom.emptyAddBtn.hidden = true;
     dom.emptySampleBtn.hidden = true;
     dom.emptyClearBtn.hidden = true;
@@ -1187,14 +1182,14 @@ function renderTable() {
   }
 
   if (
-    state.storageMode === "firestore" &&
-    state.firestoreError &&
+    state.storageMode === "database" &&
+    state.dbError &&
     state.records.length === 0
   ) {
     dom.tableWrapper.hidden = true;
     dom.emptyState.hidden = false;
-    dom.emptyStateTitle.textContent = "Firestore Connection Unavailable";
-    dom.emptyStateDescription.textContent = state.firestoreError;
+    dom.emptyStateTitle.textContent = "Database Connection Unavailable";
+    dom.emptyStateDescription.textContent = state.dbError;
     dom.emptyAddBtn.hidden = true;
     dom.emptySampleBtn.hidden = true;
     dom.emptyClearBtn.hidden = true;
@@ -1222,7 +1217,7 @@ function renderTable() {
       dom.emptyStateDescription.textContent =
         state.storageMode === "local"
           ? "Add your first record using the form, or load sample directory entries stored in your browser."
-          : "Add your first record using the form, or load sample directory entries to save directly to Cloud Firestore.";
+          : "Add your first record using the form, or load sample directory entries to save directly to Firebase Realtime Database.";
       dom.emptyAddBtn.hidden = false;
       dom.emptySampleBtn.hidden = false;
       dom.emptyClearBtn.hidden = true;
@@ -1452,7 +1447,7 @@ function bindEvents() {
   });
 
   dom.emptyRetryBtn.addEventListener("click", () => {
-    connectToFirestore();
+    connectToDatabase();
   });
 
   dom.emptyLocalBtn.addEventListener("click", () => {
@@ -1493,7 +1488,7 @@ function bindEvents() {
 function init() {
   bindEvents();
   setCreateMode(false);
-  connectToFirestore();
+  connectToDatabase();
 }
 
 init();

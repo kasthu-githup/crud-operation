@@ -6,12 +6,12 @@
     <title>Meridian CRUD Management</title>
     <meta
       name="description"
-      content="A modern, responsive CRUD Management Dashboard built with HTML5, CSS3, Vanilla JavaScript, and Firebase Cloud Firestore."
+      content="A modern, responsive CRUD Management Dashboard built with HTML5, CSS3, Vanilla JavaScript, and Firebase Realtime Database."
     />
     <meta property="og:title" content="Meridian CRUD Management" />
     <meta
       property="og:description"
-      content="A modern, responsive CRUD Management Dashboard built with HTML5, CSS3, Vanilla JavaScript, and Firebase Cloud Firestore."
+      content="A modern, responsive CRUD Management Dashboard built with HTML5, CSS3, Vanilla JavaScript, and Firebase Realtime Database."
     />
     <meta property="og:type" content="website" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -126,7 +126,7 @@
 
         <div class="sidebar-footer">
           <div class="storage-summary">
-            <span id="sidebarStorageLabel" class="storage-label">Cloud Firestore</span>
+            <span id="sidebarStorageLabel" class="storage-label">Realtime DB</span>
             <span id="sidebarStorageCount" class="storage-value">Connecting...</span>
           </div>
         </div>
@@ -175,7 +175,7 @@
             <div class="page-intro-text">
               <h1>Record Management</h1>
               <p>
-                Create, view, search, update, and remove directory records synced live with Firebase Cloud Firestore.
+                Create, view, search, update, and remove directory records synced live with Firebase Realtime Database.
               </p>
             </div>
           </section>
@@ -432,7 +432,7 @@
                     Clear Search & Filters
                   </button>
                   <button type="button" id="emptyRetryBtn" class="btn btn-primary" hidden>
-                    Retry Firestore
+                    Retry Database
                   </button>
                   <button type="button" id="emptyLocalBtn" class="btn btn-secondary" hidden>
                     Use Local Storage
